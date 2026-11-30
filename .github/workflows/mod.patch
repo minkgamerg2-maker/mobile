@@ -280,7 +280,6 @@ index 0ff59b6a..f53a1f98 100644
 +      }
 +    }
 +
-     // Dòng trống ở trên giữ nguyên
      // Add hint circle if showing
      if (gameState.hintSquare != null) {
        final ds = colorScheme.darkSquare;
