@@ -1,0 +1,286 @@
+diff --git a/lib/src/model/offline_computer/offline_computer_game_controller.dart b/lib/src/model/offline_computer/offline_computer_game_controller.dart
+index 6686943b..8f7d0b63 100644
+--- a/lib/src/model/offline_computer/offline_computer_game_controller.dart
++++ b/lib/src/model/offline_computer/offline_computer_game_controller.dart
+@@ -38,6 +38,7 @@ import 'package:lichess_mobile/src/model/offline_computer/computer_analysis.dart
+ import 'package:lichess_mobile/src/model/offline_computer/offline_computer_clock.dart';
+ import 'package:lichess_mobile/src/model/offline_computer/offline_computer_game_storage.dart';
+ import 'package:lichess_mobile/src/model/settings/board_preferences.dart';
++import 'package:lichess_mobile/src/model/settings/mod_menu_preferences.dart';
+ import 'package:lichess_mobile/src/network/socket.dart';
+ import 'package:lichess_mobile/src/service/move_feedback.dart';
+ import 'package:logging/logging.dart';
+@@ -232,6 +233,16 @@ class OfflineComputerGameController() extends Notifier<OfflineComputerGameState>
+     ) {
+       if (previous == null && flagSide != null) _onFlag(flagSide);
+     });
++    // MOD: react to the Stockfish switch being toggled during a game.
++    ref.listen<bool>(modMenuProvider.select((m) => m.stockfish), (_, on) {
++      if (!ref.mounted || state.game.practiceMode) return;
++      if (on) {
++        _analyseCurrentPosition();
++      } else {
++        _analyser.yieldEngine();
++        _evaluator.stop();
++      }
++    });
+     ref.onDispose(() {
+       _socketSubscription?.cancel();
+       _analyser.dispose();
+@@ -791,6 +802,8 @@ class OfflineComputerGameController() extends Notifier<OfflineComputerGameState>
+   /// by the opponent taking the engine, not by this returning.
+   Future<void> _analyseCurrentPosition() async {
+     if (!state.game.casual && !state.game.practiceMode) return;
++    // MOD: outside practice mode, analysis only runs while the Stockfish mod switch is on.
++    if (!state.game.practiceMode && !ref.read(modMenuProvider).stockfish) return;
+     if (!state.game.playable || state.turn != state.game.playerSide) return;
+ 
+     final position = state.currentPosition;
+diff --git a/lib/src/model/settings/mod_menu_preferences.dart b/lib/src/model/settings/mod_menu_preferences.dart
+new file mode 100644
+index 00000000..ab10d767
+--- /dev/null
++++ b/lib/src/model/settings/mod_menu_preferences.dart
+@@ -0,0 +1,48 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:lichess_mobile/src/binding/binding.dart';
++
++/// State of the offline mod menu.
++class ModMenuState {
++  const ModMenuState({this.stockfish = false, this.arrow = false});
++
++  /// Stockfish analysis model switched on.
++  final bool stockfish;
++
++  /// The user's wish to see the best-move arrow.
++  final bool arrow;
++
++  /// The arrow is only ever shown when Stockfish is on as well.
++  bool get showArrow => stockfish && arrow;
++
++  ModMenuState copyWith({bool? stockfish, bool? arrow}) =>
++      ModMenuState(stockfish: stockfish ?? this.stockfish, arrow: arrow ?? this.arrow);
++}
++
++final modMenuProvider = NotifierProvider<ModMenuNotifier, ModMenuState>(
++  ModMenuNotifier.new,
++  name: 'ModMenuProvider',
++);
++
++class ModMenuNotifier extends Notifier<ModMenuState> {
++  static const _kStockfish = 'mod.stockfish';
++  static const _kArrow = 'mod.arrow';
++
++  @override
++  ModMenuState build() {
++    final prefs = LichessBinding.instance.sharedPreferences;
++    return ModMenuState(
++      stockfish: prefs.getBool(_kStockfish) ?? false,
++      arrow: prefs.getBool(_kArrow) ?? false,
++    );
++  }
++
++  Future<void> setStockfish(bool value) async {
++    state = state.copyWith(stockfish: value);
++    await LichessBinding.instance.sharedPreferences.setBool(_kStockfish, value);
++  }
++
++  Future<void> setArrow(bool value) async {
++    state = state.copyWith(arrow: value);
++    await LichessBinding.instance.sharedPreferences.setBool(_kArrow, value);
++  }
++}
+diff --git a/lib/src/view/offline_computer/mod_menu_sheet.dart b/lib/src/view/offline_computer/mod_menu_sheet.dart
+new file mode 100644
+index 00000000..7889f044
+--- /dev/null
++++ b/lib/src/view/offline_computer/mod_menu_sheet.dart
+@@ -0,0 +1,124 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:lichess_mobile/src/model/settings/mod_menu_preferences.dart';
++
++/// Modern-looking mod menu, opened from the app bar of the offline computer game.
++class ModMenuSheet extends ConsumerWidget {
++  const ModMenuSheet({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final mod = ref.watch(modMenuProvider);
++    final notifier = ref.read(modMenuProvider.notifier);
++    final scheme = Theme.of(context).colorScheme;
++
++    return SafeArea(
++      child: Padding(
++        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Container(
++              padding: const EdgeInsets.all(16),
++              decoration: BoxDecoration(
++                borderRadius: BorderRadius.circular(20),
++                gradient: LinearGradient(
++                  colors: [scheme.primary, scheme.tertiary],
++                  begin: Alignment.topLeft,
++                  end: Alignment.bottomRight,
++                ),
++              ),
++              child: Row(
++                children: [
++                  Icon(Icons.bolt_rounded, color: scheme.onPrimary, size: 32),
++                  const SizedBox(width: 12),
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(
++                          'Mod Menu',
++                          style: TextStyle(
++                            color: scheme.onPrimary,
++                            fontSize: 20,
++                            fontWeight: FontWeight.w800,
++                          ),
++                        ),
++                        Text(
++                          'Offline • Stockfish',
++                          style: TextStyle(color: scheme.onPrimary.withValues(alpha: 0.8)),
++                        ),
++                      ],
++                    ),
++                  ),
++                ],
++              ),
++            ),
++            const SizedBox(height: 16),
++            _ModTile(
++              icon: Icons.memory_rounded,
++              title: 'Stockfish',
++              subtitle: 'Bật/tắt mô hình phân tích Stockfish',
++              value: mod.stockfish,
++              onChanged: notifier.setStockfish,
++            ),
++            const SizedBox(height: 10),
++            _ModTile(
++              icon: Icons.arrow_outward_rounded,
++              title: 'Mũi tên nước đi mạnh nhất',
++              subtitle: mod.stockfish
++                  ? 'Hiện mũi tên gợi ý trên bàn cờ'
++                  : 'Cần bật Stockfish trước',
++              value: mod.arrow && mod.stockfish,
++              enabled: mod.stockfish,
++              onChanged: notifier.setArrow,
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++class _ModTile extends StatelessWidget {
++  const _ModTile({
++    required this.icon,
++    required this.title,
++    required this.subtitle,
++    required this.value,
++    required this.onChanged,
++    this.enabled = true,
++  });
++
++  final IconData icon;
++  final String title;
++  final String subtitle;
++  final bool value;
++  final bool enabled;
++  final ValueChanged<bool> onChanged;
++
++  @override
++  Widget build(BuildContext context) {
++    final scheme = Theme.of(context).colorScheme;
++    return AnimatedOpacity(
++      duration: const Duration(milliseconds: 200),
++      opacity: enabled ? 1 : 0.45,
++      child: Material(
++        color: scheme.surfaceContainerHigh,
++        borderRadius: BorderRadius.circular(16),
++        child: SwitchListTile(
++          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
++          secondary: CircleAvatar(
++            backgroundColor: scheme.primaryContainer,
++            child: Icon(icon, color: scheme.onPrimaryContainer),
++          ),
++          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
++          subtitle: Text(subtitle),
++          value: value,
++          onChanged: enabled ? onChanged : null,
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/src/view/offline_computer/offline_computer_game_screen.dart b/lib/src/view/offline_computer/offline_computer_game_screen.dart
+index 0ff59b6a..f53a1f98 100644
+--- a/lib/src/view/offline_computer/offline_computer_game_screen.dart
++++ b/lib/src/view/offline_computer/offline_computer_game_screen.dart
+@@ -20,6 +20,8 @@ import 'package:lichess_mobile/src/model/offline_computer/offline_computer_game_
+ import 'package:lichess_mobile/src/model/offline_computer/offline_computer_game_preferences.dart';
+ import 'package:lichess_mobile/src/model/offline_computer/offline_computer_game_storage.dart';
+ import 'package:lichess_mobile/src/model/settings/board_preferences.dart';
++import 'package:lichess_mobile/src/model/settings/mod_menu_preferences.dart';
++import 'package:lichess_mobile/src/view/offline_computer/mod_menu_sheet.dart';
+ import 'package:lichess_mobile/src/styles/lichess_colors.dart';
+ import 'package:lichess_mobile/src/styles/styles.dart';
+ import 'package:lichess_mobile/src/utils/chessboard.dart';
+@@ -102,6 +104,13 @@ class const OfflineComputerGameScreen({
+       appBar: PlatformAppBar(
+         title: AppBarTitleText(title),
+         actions: [
++          SemanticIconButton(
++            icon: const Icon(Icons.bolt_rounded),
++            semanticsLabel: 'Mod Menu',
++            onPressed: () {
++              showAdaptiveBottomSheet<void>(context: context, builder: (_) => const ModMenuSheet());
++            },
++          ),
+           SemanticIconButton(
+             icon: const Icon(Icons.settings),
+             semanticsLabel: context.l10n.settingsSettings,
+@@ -261,7 +270,11 @@ class _BodyState() extends ConsumerState<_Body> {
+                             gameState.lastMove,
+                           )
+                         : null,
+-                    shapes: _buildBoardShapes(gameState, boardColorScheme),
++                    shapes: _buildBoardShapes(
++                      gameState,
++                      boardColorScheme,
++                      ref.watch(modMenuProvider).showArrow,
++                    ),
+                     boardSettingsOverrides: BoardSettingsOverrides(
+                       enablePremoves: false,
+                       blindfoldMode: blindfoldMode,
+@@ -314,9 +327,22 @@ class _BodyState() extends ConsumerState<_Body> {
+   ISet<Shape>? _buildBoardShapes(
+     OfflineComputerGameState gameState,
+     ChessboardColorScheme colorScheme,
++    bool modShowArrow,
+   ) {
+     final shapes = <Shape>{};
+ 
++    // MOD: best move arrow from Stockfish (only when Stockfish and arrow are both on).
++    if (modShowArrow &&
++        gameState.game.playable &&
++        !gameState.finished &&
++        gameState.turn == gameState.game.playerSide &&
++        gameState.stepCursor == gameState.game.steps.length - 1) {
++      final best = gameState.currentAnalysis?.bestMoves?.firstOrNull?.move;
++      if (best is NormalMove) {
++        shapes.add(Arrow(color: const Color(0xCC15781B), orig: best.from, dest: best.to));
++      }
++    }
++
+     // Dòng trống ở trên giữ nguyên
+     // Add hint circle if showing
+     if (gameState.hintSquare != null) {
+       final ds = colorScheme.darkSquare;
