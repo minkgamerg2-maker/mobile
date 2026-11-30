@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: mine
-      - run: cd app && git apply ../mine/mod.patch
+      - run: cd app && git apply ../mine/.github/workflows/mod.patch
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
